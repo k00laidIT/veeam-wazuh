@@ -40,8 +40,41 @@
 <!--    decoders below already extract Description/VbrHostName/etc.). EventID/Severity -->
 <!--    extraction is restructured below to use that same proven pattern instead. -->
 
+<!-- 5) VBR sends under several app names, not just Veeam_MP: the security log -->
+<!--    (token/authorization events, 44xxx) arrives as Veeam_Security and some -->
+<!--    job events as Veeam_Backup. Matching only Veeam_MP left ~97% of a live -->
+<!--    13.2 server's traffic undecoded (found 2026-12-10). The prematch now takes -->
+<!--    any Veeam_* app name; the decoder keeps its name so every rule still binds. -->
+<!--    The app name is captured as VeeamApp for filtering. -->
+
 <decoder name="Veeam MP 13.1">
-    <prematch type="pcre2">Veeam_MP - - \[origin</prematch>
+    <prematch type="pcre2">Veeam_\w+ - - \[origin</prematch>
+</decoder>
+
+<decoder name="Veeam MP 13.1 Enhanced">
+    <parent>Veeam MP 13.1</parent>
+    <regex type="pcre2">(Veeam_\w+) - - \[origin</regex>
+    <order>VeeamApp</order>
+</decoder>
+
+<!-- Security-log fields. SourceIpAddress maps to Wazuh's standard srcip so -->
+<!-- IP-based rules, CDB threat lists and GeoIP work on Veeam events too. -->
+<decoder name="Veeam MP 13.1 Enhanced">
+    <parent>Veeam MP 13.1</parent>
+    <regex type="pcre2">SourceIpAddress="([^"]+)"</regex>
+    <order>srcip</order>
+</decoder>
+
+<decoder name="Veeam MP 13.1 Enhanced">
+    <parent>Veeam MP 13.1</parent>
+    <regex type="pcre2">ClientId="([^"]+)"</regex>
+    <order>ClientId</order>
+</decoder>
+
+<decoder name="Veeam MP 13.1 Enhanced">
+    <parent>Veeam MP 13.1</parent>
+    <regex type="pcre2">FriendlyName="([^"]+)"</regex>
+    <order>FriendlyName</order>
 </decoder>
 
 <decoder name="Veeam MP 13.1 Enhanced">
