@@ -20,13 +20,37 @@ ID list (helpcenter.veeam.com/docs/vbr/events/event_id_list.html?ver=13).
   Each field rule is chained to its generic counterpart via `if_sid` so one real event
   produces one alert, not two. Named to sort alphabetically **after**
   `Generic_Veeam_rules_13.1.xml` — see Task 10 findings below for why that matters.
+- `Veeam_Tuning_13.1.xml` — optional noise reduction and correlation (4 rules, IDs
+  133000–133003): silences the localhost token churn from local clients (the VSPC
+  management agent alone makes ~1,600 "Token Request Approved" events a day), raises
+  token/authorization/resource-access failures from any other address to level 8, and
+  raises 5 failures from one address within 5 minutes to level 12 (MITRE T1110, brute
+  force). Sorts after `Veeam_Field_Rules_13.1.xml` (`T` > `F`) because it chains onto
+  the field rules.
 
 ## Deploy
 
 ```bash
 cp decoders_13.1.xml /var/ossec/etc/decoders/
 cp Generic_Veeam_rules_13.1.xml Veeam_Field_Rules_13.1.xml /var/ossec/etc/rules/
+cp Veeam_Tuning_13.1.xml /var/ossec/etc/rules/        # optional
+chown wazuh:wazuh /var/ossec/etc/decoders/decoders_13.1.xml /var/ossec/etc/rules/*Veeam*
+/var/ossec/bin/wazuh-analysisd -t                      # config test
+echo test | /var/ossec/bin/wazuh-logtest               # catches rule errors -t misses
 systemctl restart wazuh-manager
+```
+
+Point VBR's syslog (Options → Event Forwarding) at the manager. Either the manager's own
+syslog listener (`<remote><connection>syslog</connection>`) or an rsyslog front end
+writing per-source files that Wazuh reads with `<localfile><log_format>syslog</log_format>`
+works: the decoders match on the message body, so both routes decode the same.
+
+Before relying on it, validate the files with the bundled checker:
+
+```bash
+python tools/validate_ruleset.py v13.1/Generic_Veeam_rules_13.1.xml \
+  v13.1/Veeam_Field_Rules_13.1.xml v13.1/veeam_events_13.1.csv \
+  v13.1/Veeam_Tuning_13.1.xml
 ```
 
 The two rule files can be copied in either order — Wazuh loads `/var/ossec/etc/rules/`
@@ -38,9 +62,20 @@ rename either file without checking this ordering still holds (see Task 10 findi
 
 - Generic rules: 131000–131330
 - Field-specific rules: 132000–132070
+- Tuning rules (optional): 133000–133003 (133000–133999 reserved)
 
 Non-overlapping with the v12.1 set (100000s), so both can run on the same
 manager at once if needed.
+
+## Decoded fields
+
+Besides `EventID` (from `instanceId`), `Severity` and the fields of each event's
+structured data (`Description`, `VbrHostName`, ...), the decoder captures:
+
+- `VeeamApp` — the syslog app name (`Veeam_MP`, `Veeam_Security`, `Veeam_Backup`, ...)
+- `srcip` — from `SourceIpAddress` on security-log events, mapped to Wazuh's static
+  `srcip` field so IP-based rules, CDB threat lists and GeoIP work on Veeam events
+- `ClientId`, `FriendlyName` — the client and account behind a token request
 
 ## Known gaps
 
@@ -128,3 +163,26 @@ traffic organically. Notably untested live: licensing, tenant/Cloud Connect mana
 tape jobs, multi-factor auth, KMS, Four-Eyes authorization, and the field-rule-specific
 categories (credentials, compliance analyzer detail, exclusions lists) beyond what's
 covered by the malware detection events (41600, 41615) that did fire live.
+
+### Live findings on a production-style VBR (Wazuh 4.14.11)
+
+Run against a second VBR server (13.x) forwarding all its event classes for several days.
+
+**6. Most traffic arrives under app names other than `Veeam_MP`.** The security log
+(token and authorization events, 44xxx) is sent as `Veeam_Security` and some job events as
+`Veeam_Backup`. The `Veeam_MP`-only prematch left about 97% of that server's syslog
+undecoded. The prematch now accepts any `Veeam_\w+` app name; the decoder keeps its name, so
+every rule still binds, and the app name is captured as `VeeamApp`.
+
+**7. `srcip` is a static field: rules must use `<srcip>`, not `<field name="srcip">`.**
+Once `SourceIpAddress` is mapped to `srcip`, a rule written as `<field name="srcip">` loads
+without complaint (`wazuh-analysisd -t` passes) and never matches. Negation has the same
+trap: `<srcip negate="yes">127.0.0.1</srcip>` works, a leading `!` doesn't. Only
+`wazuh-logtest` shows the difference, which is why the deploy steps above run it.
+
+**8. Tuning rules chain onto the field rule, not the generic one.** When a field rule
+exists for an event, it is the deepest match, so a tuning child of the *generic* rule
+never fires: the field child wins. `Veeam_Tuning_13.1.xml` chains onto 132061/132062/
+132063/132066/132067 for that reason. All four tuning rules were confirmed with
+`wazuh-logtest`: real localhost 44000 and 44005 lines hit 133000/133001 at level 0, and five
+44002 failures from one address raise 133002 four times, then 133003 at level 12.

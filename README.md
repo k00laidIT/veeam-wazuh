@@ -80,6 +80,9 @@ You will find 2 rule files per version:
 - Full Veeam Event ID list, one rule per event ID: `v12.1/Generic_Veeam_rules.xml` (v12.1) /
   `v13.1/Generic_Veeam_rules_13.1.xml` (v13.1).
 
+v13.1 also ships an optional third file, `v13.1/Veeam_Tuning_13.1.xml`: it silences routine
+localhost token traffic and alerts on access failures and brute force (see `v13.1/README.md`).
+
 ## Conclusion:
 
 This integration strengthens backup security by leveraging Veeam's syslog capabilities and Wazuh's comprehensive security monitoring. By following the outlined steps and utilizing the provided decoders and rules, organizations can enhance their defense against cyber threats targeting backup infrastructure. Further customization and refinement of decoders and rules allow for tailored security monitoring based on specific organizational needs. Thank you for exploring this integration and its potential impact on bolstering backup security. Share your feedback and contributions to improve this integration further.

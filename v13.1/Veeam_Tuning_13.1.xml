@@ -1,0 +1,58 @@
+<!-- Veeam_Tuning_13.1.xml - optional noise reduction and correlation on top of
+     the 13.1 ruleset. Built from several days of live VBR 13.x traffic.
+
+     Load order: the name sorts after Veeam_Field_Rules_13.1.xml (T > F), so
+     the field rules these chain onto already exist when this file loads.
+     Each rule chains onto the field rule (the deepest match), not the generic
+     one; chain onto the generic rule and the field child wins, so these never
+     fire.
+
+     IDs 133000-133999 are reserved for this file.
+
+     Level 0 children replace the parent's alert. The event is still archived.
+
+     srcip is a Wazuh static field (the decoder maps SourceIpAddress to it).
+     Match it with <srcip>, never <field name="srcip">, and negate with
+     <srcip negate="yes">, not a leading "!". Both wrong forms load cleanly
+     (wazuh-analysisd -t passes) and then never match. Only wazuh-logtest
+     shows it. -->
+<group name="veeam,veeam_tuning,">
+
+  <!-- Local clients (VSPC management agent, the console, Veeam's own
+       services) request a token from 127.0.0.1 every ~15 minutes per client:
+       ~1,600 "Token Request Approved" (EventID 44000) events a day on one
+       server. -->
+  <rule id="133000" level="0">
+    <if_sid>132061</if_sid>
+    <srcip>127.0.0.1</srcip>
+    <description>Veeam: local token request approved ($(ClientId) for $(FriendlyName)) - routine</description>
+  </rule>
+
+  <!-- ...and each of those token chains is revoked (EventID 44005) when it's
+       refreshed -->
+  <rule id="133001" level="0">
+    <if_sid>132066</if_sid>
+    <srcip>127.0.0.1</srcip>
+    <description>Veeam: local token chain revoked - routine</description>
+  </rule>
+
+  <!-- Token rejected (44001), authorization denied (44002) or resource access
+       denied (44006) from anywhere but localhost -->
+  <rule id="133002" level="8">
+    <if_sid>132062, 132063, 132067</if_sid>
+    <srcip negate="yes">127.0.0.1</srcip>
+    <description>Veeam: access failure from $(srcip): $(Description)</description>
+    <group>authentication_failed,</group>
+  </rule>
+
+  <!-- Repeated failures from one address: brute force against VBR. Level 12
+       is the usual email threshold. -->
+  <rule id="133003" level="12" frequency="5" timeframe="300">
+    <if_matched_sid>133002</if_matched_sid>
+    <same_srcip />
+    <description>Veeam: 5+ access failures in 5 minutes from $(srcip) - possible brute force</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failures,</group>
+  </rule>
+
+</group>

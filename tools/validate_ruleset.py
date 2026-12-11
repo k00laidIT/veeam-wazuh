@@ -4,6 +4,7 @@ from lxml import etree
 
 GENERIC_ID_RANGE = range(131000, 132000)
 FIELD_ID_RANGE = range(132000, 133000)
+TUNING_ID_RANGE = range(133000, 134000)
 
 
 def check_well_formed(xml_paths: list[str]) -> list[str]:
@@ -73,21 +74,43 @@ def check_if_sid_resolves(field_path: str, generic_path: str) -> list[str]:
     return errors
 
 
-def run_all(generic_path: str, field_path: str, csv_path: str) -> list[str]:
+def check_tuning(tuning_path: str, field_path: str) -> list[str]:
+    # The optional tuning file chains onto field rules (the deepest match for an
+    # event) and onto its own earlier rules (correlation via if_matched_sid), so
+    # both sets count as resolvable here.
+    field_ids = set(_all_rule_ids(field_path))
+    own_ids = _all_rule_ids(tuning_path)
+    errors = [f"tuning rule id {rid} outside 133000-133999"
+              for rid in own_ids if int(rid) not in TUNING_ID_RANGE]
+    known = field_ids | set(own_ids)
+    tree = etree.parse(tuning_path)
+    for el in tree.findall(".//rule/if_sid") + tree.findall(".//rule/if_matched_sid"):
+        for ref in (el.text or "").replace(",", " ").split():
+            if ref not in known:
+                errors.append(f"tuning {el.tag} {ref} does not resolve to a field or tuning rule id")
+    return errors
+
+
+def run_all(generic_path: str, field_path: str, csv_path: str,
+            tuning_path: str | None = None) -> list[str]:
+    paths = [generic_path, field_path] + ([tuning_path] if tuning_path else [])
     errors = []
-    errors += check_well_formed([generic_path, field_path])
+    errors += check_well_formed(paths)
     if errors:
         return errors  # can't safely run the rest against broken XML
-    errors += check_unique_ids([generic_path, field_path])
+    errors += check_unique_ids(paths)
     errors += check_id_ranges(generic_path, field_path)
     errors += check_event_coverage(generic_path, csv_path)
     errors += check_if_sid_resolves(field_path, generic_path)
+    if tuning_path:
+        errors += check_tuning(tuning_path, field_path)
     return errors
 
 
 if __name__ == "__main__":
     generic_path, field_path, csv_path = sys.argv[1], sys.argv[2], sys.argv[3]
-    errors = run_all(generic_path, field_path, csv_path)
+    tuning_path = sys.argv[4] if len(sys.argv) > 4 else None
+    errors = run_all(generic_path, field_path, csv_path, tuning_path)
     for e in errors:
         print(e)
     sys.exit(1 if errors else 0)

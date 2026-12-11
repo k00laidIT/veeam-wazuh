@@ -1,7 +1,7 @@
 from pathlib import Path
 from tools.validate_ruleset import (
     check_well_formed, check_unique_ids, check_id_ranges,
-    check_event_coverage, check_if_sid_resolves,
+    check_event_coverage, check_if_sid_resolves, check_tuning,
 )
 
 def write(path: Path, content: str) -> str:
@@ -59,3 +59,21 @@ def test_check_if_sid_resolves_flags_field_to_field_reference(tmp_path):
         "</group>")
     errors = check_if_sid_resolves(field, generic)
     assert any("132001" in e for e in errors)
+
+
+def test_check_tuning_accepts_field_and_own_references(tmp_path):
+    field = write(tmp_path / "f.xml", "<group><rule id='132061' level='3'></rule></group>")
+    tuning = write(tmp_path / "t.xml",
+        "<group>"
+        "<rule id='133000' level='8'><if_sid>132061</if_sid></rule>"
+        "<rule id='133001' level='12'><if_matched_sid>133000</if_matched_sid></rule>"
+        "</group>")
+    assert check_tuning(tuning, field) == []
+
+def test_check_tuning_flags_range_and_dangling_reference(tmp_path):
+    field = write(tmp_path / "f.xml", "<group><rule id='132061' level='3'></rule></group>")
+    tuning = write(tmp_path / "t.xml",
+        "<group><rule id='100910' level='0'><if_sid>132061, 132999</if_sid></rule></group>")
+    errors = check_tuning(tuning, field)
+    assert any("100910" in e for e in errors)
+    assert any("132999" in e for e in errors)
